@@ -3,9 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <title>ExeCompiler</title>
-  <!-- Подключаем JSZip для распаковки системы в память -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
-
   <style>
     * { box-sizing: border-box; }
     body {
@@ -150,15 +148,14 @@
     explorerBtn.disabled = true;
 
     try {
-      statusEl.textContent = 'Скачиваю и распаковываю систему Wine (boxedwine.zip)...';
+      statusEl.textContent = 'Распаковываю систему Wine...';
       const resp = await fetch('boxedwine.zip');
       if (!resp.ok) throw new Error('Не найден boxedwine.zip');
       const zipBuf = await resp.arrayBuffer();
       const zip = await JSZip.loadAsync(zipBuf);
 
       const extractedSystem = [];
-      const entries = Object.keys(zip.files);
-      for (const filename of entries) {
+      for (const filename of Object.keys(zip.files)) {
         const fileObj = zip.files[filename];
         if (!fileObj.dir) {
           const data = await fileObj.async('uint8array');
@@ -167,8 +164,6 @@
       }
 
       statusEl.textContent = `Запускаю ${winTarget}...`;
-
-      // Внутри /root/base лежит корневая файловая система Linux
       const workDirInsideGuest = `/home/username/.wine/drive_c/app${subDir}`;
 
       window.Module = {
@@ -181,16 +176,20 @@
         preRun: [
           function () {
             FS.mkdirTree('/root/base');
-            // 1. Распаковываем всю систему Wine в /root/base
+            FS.mkdirTree('/root/base/tmp');
+            FS.chmod('/root/base/tmp', 0o777);
+            FS.mkdirTree('/root/base/dev');
+            FS.mkdirTree('/root/base/proc');
+
             for (const sysFile of extractedSystem) {
               const cleanPath = sysFile.path.replace(/^\/+/, '');
               const fullPath = `/root/base/${cleanPath}`;
               const dir = fullPath.substring(0, fullPath.lastIndexOf('/'));
               FS.mkdirTree(dir);
               FS.writeFile(fullPath, sysFile.data);
+              FS.chmod(fullPath, 0o755);
             }
 
-            // 2. Записываем программу пользователя в /root/base/home/username/.wine/drive_c/app
             const appBase = '/root/base/home/username/.wine/drive_c/app';
             FS.mkdirTree(appBase);
             for (const f of appFiles) {
