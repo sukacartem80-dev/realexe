@@ -167,6 +167,7 @@
         canvas: document.getElementById('canvas'),
         arguments: [
           '-root', '/root/base',
+          '-env', 'WINEDLLPATH=/usr/lib/wine',
           '-w', workDirInsideGuest,
           '/bin/wine', winTarget, ...extraArgs
         ],
@@ -178,13 +179,8 @@
             FS.mkdirTree('/root/base/dev');
             FS.mkdirTree('/root/base/proc');
 
-            const decoder = new TextDecoder('utf-8');
-
-            // 1. Сначала записываем все обычные файлы системы
             for (const sysFile of extractedSystem) {
               const cleanPath = sysFile.path.replace(/^\/+/, '');
-              if (cleanPath.endsWith('.link')) continue;
-
               const fullPath = `/root/base/${cleanPath}`;
               const dir = fullPath.substring(0, fullPath.lastIndexOf('/'));
               FS.mkdirTree(dir);
@@ -192,22 +188,6 @@
               FS.chmod(fullPath, 0o755);
             }
 
-            // 2. Восстанавливаем символические ссылки из .link-файлов
-            for (const sysFile of extractedSystem) {
-              const cleanPath = sysFile.path.replace(/^\/+/, '');
-              if (!cleanPath.endsWith('.link')) continue;
-
-              const linkName = cleanPath.slice(0, -5); // убираем ".link"
-              const fullLinkPath = `/root/base/${linkName}`;
-              const target = decoder.decode(sysFile.data).trim();
-              const dir = fullLinkPath.substring(0, fullLinkPath.lastIndexOf('/'));
-              FS.mkdirTree(dir);
-              try {
-                FS.symlink(target, fullLinkPath);
-              } catch (e) {}
-            }
-
-            // 3. Записываем программу пользователя
             const appBase = '/root/base/home/username/.wine/drive_c/app';
             FS.mkdirTree(appBase);
             for (const f of appFiles) {
