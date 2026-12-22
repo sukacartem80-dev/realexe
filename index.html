@@ -90,7 +90,6 @@
   <input type="text" id="exeArgs" placeholder="Аргументы (напр. -ide)">
 
   <button id="startBtn" class="btn btn-primary" disabled>Запустить</button>
-  <button id="explorerBtn" class="btn">🖥 Проводник</button>
   <button onclick="location.reload()" class="btn">🔄 Сброс</button>
   <span id="status">Жду папку или файлы...</span>
 </div>
@@ -104,7 +103,6 @@
   const filePicker = document.getElementById('filePicker');
   const exeList = document.getElementById('exeList');
   const startBtn = document.getElementById('startBtn');
-  const explorerBtn = document.getElementById('explorerBtn');
   const statusEl = document.getElementById('status');
 
   let appFiles = [];
@@ -145,7 +143,6 @@
 
   async function launchWine(subDir, winTarget, extraArgs = []) {
     startBtn.disabled = true;
-    explorerBtn.disabled = true;
 
     try {
       statusEl.textContent = 'Распаковываю систему Wine...';
@@ -181,8 +178,13 @@
             FS.mkdirTree('/root/base/dev');
             FS.mkdirTree('/root/base/proc');
 
+            const decoder = new TextDecoder('utf-8');
+
+            // 1. Сначала записываем все обычные файлы системы
             for (const sysFile of extractedSystem) {
               const cleanPath = sysFile.path.replace(/^\/+/, '');
+              if (cleanPath.endsWith('.link')) continue;
+
               const fullPath = `/root/base/${cleanPath}`;
               const dir = fullPath.substring(0, fullPath.lastIndexOf('/'));
               FS.mkdirTree(dir);
@@ -190,6 +192,22 @@
               FS.chmod(fullPath, 0o755);
             }
 
+            // 2. Восстанавливаем символические ссылки из .link-файлов
+            for (const sysFile of extractedSystem) {
+              const cleanPath = sysFile.path.replace(/^\/+/, '');
+              if (!cleanPath.endsWith('.link')) continue;
+
+              const linkName = cleanPath.slice(0, -5); // убираем ".link"
+              const fullLinkPath = `/root/base/${linkName}`;
+              const target = decoder.decode(sysFile.data).trim();
+              const dir = fullLinkPath.substring(0, fullLinkPath.lastIndexOf('/'));
+              FS.mkdirTree(dir);
+              try {
+                FS.symlink(target, fullLinkPath);
+              } catch (e) {}
+            }
+
+            // 3. Записываем программу пользователя
             const appBase = '/root/base/home/username/.wine/drive_c/app';
             FS.mkdirTree(appBase);
             for (const f of appFiles) {
@@ -226,10 +244,6 @@
     const extraArgs = rawArgs ? rawArgs.split(/\s+/) : [];
 
     launchWine(subDir, winExePath, extraArgs);
-  });
-
-  explorerBtn.addEventListener('click', () => {
-    launchWine('', 'winefile.exe');
   });
 </script>
 
