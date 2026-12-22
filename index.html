@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>ExeCompiler</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #0f1117;
+      color: #e6e8f0;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .topbar {
+      background: #181b24;
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      border-bottom: 1px solid #2a2f3d;
+    }
+    .logo { font-weight: 800; font-size: 18px; color: #5b8cff; margin-right: 6px; }
+    .btn {
+      background: #252a38;
+      color: #fff;
+      border: 1px solid #3a4156;
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      user-select: none;
+    }
+    .btn:hover { background: #31384a; }
+    .btn-folder {
+      background: #25334d;
+      border-color: #3d5a8c;
+    }
+    .btn-folder:hover { background: #2f4163; }
+    .btn-primary { background: #3b6ef6; border-color: #3b6ef6; font-weight: 600; }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+    select {
+      background: #252a38;
+      color: #fff;
+      border: 1px solid #3a4156;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+      max-width: 260px;
+    }
+    #status { margin-left: auto; font-size: 13px; color: #9aa3b8; }
+    .stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow: hidden;
+    }
+    canvas {
+      background: #000;
+      border: 1px solid #2a2f3d;
+      border-radius: 8px;
+      max-width: 100%;
+      max-height: 100%;
+    }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="logo">ExeCompiler</span>
+
+  <!-- Кнопка 1: выбрать папку целиком (с .exe, .dll, подпапками и .png) -->
+  <label class="btn btn-folder">
+    📁 Выбрать папку
+    <input type="file" id="folderPicker" webkitdirectory directory multiple hidden>
+  </label>
+
+  <!-- Кнопка 2: выбрать отдельные файлы -->
+  <label class="btn">
+    + Файлы
+    <input type="file" id="filePicker" multiple hidden>
+  </label>
+
+  <select id="exeList">
+    <option value="">Выбери главный .exe</option>
+  </select>
+
+  <button id="startBtn" class="btn btn-primary" disabled>Запустить</button>
+  <span id="status">Жду папку или файлы...</span>
+</div>
+
+<div class="stage">
+  <canvas id="canvas" width="800" height="600" oncontextmenu="event.preventDefault()"></canvas>
+</div>
+
+<script>
+  const folderPicker = document.getElementById('folderPicker');
+  const filePicker = document.getElementById('filePicker');
+  const exeList = document.getElementById('exeList');
+  const startBtn = document.getElementById('startBtn');
+  const statusEl = document.getElementById('status');
+
+  // Список объектов: { relPath: 'assets/sprite.png', bytes: Uint8Array }
+  let appFiles = [];
+
+  async function handleSelection(fileList, isFolder) {
+    const files = Array.from(fileList);
+    if (!files.length) return;
+
+    statusEl.textContent = `Читаю файлы (${files.length})...`;
+    appFiles = [];
+    exeList.innerHTML = '';
+
+    for (const file of files) {
+      const buf = await file.arrayBuffer();
+      let relPath = file.name;
+
+      // Если выбрана папка, убираем имя самой корневой папки, сохраняя все подпапки
+      // Например: "MyGame/data/pic.png" -> "data/pic.png"
+      if (isFolder && file.webkitRelativePath) {
+        const parts = file.webkitRelativePath.split('/');
+        relPath = parts.length > 1 ? parts.slice(1).join('/') : file.name;
+      }
+
+      appFiles.push({ relPath, bytes: new Uint8Array(buf) });
+
+      if (relPath.toLowerCase().endsWith('.exe')) {
+        const opt = document.createElement('option');
+        opt.value = relPath;
+        opt.textContent = relPath;
+        exeList.appendChild(opt);
+      }
+    }
+
+    const folderCount = new Set(
+      appFiles
+        .filter(f => f.relPath.includes('/'))
+        .map(f => f.relPath.substring(0, f.relPath.lastIndexOf('/')))
+    ).size;
+
+    statusEl.textContent = `Готово: ${appFiles.length} файл(ов), подпапок: ${folderCount}`;
+    startBtn.disabled = exeList.options.length === 0;
+  }
+
+  folderPicker.addEventListener('change', (e) => handleSelection(e.target.files, true));
+  filePicker.addEventListener('change', (e) => handleSelection(e.target.files, false));
+
+  startBtn.addEventListener('click', () => {
+    const mainExeRel = exeList.value; // Например: "game.exe" или "bin/game.exe"
+    if (!mainExeRel) return;
+
+    startBtn.disabled = true;
+    statusEl.textContent = `Запускаю ${mainExeRel}...`;
+
+    // Определяем рабочую папку в Linux и Windows-путь для Wine
+    const slashIndex = mainExeRel.lastIndexOf('/');
+    const subDir = slashIndex !== -1 ? '/' + mainExeRel.substring(0, slashIndex) : '';
+    const workDirLinux = `/home/username/.wine/drive_c/app${subDir}`;
+    const winExePath = 'C:\\app\\' + mainExeRel.replace(/\//g, '\\');
+
+    window.Module = {
+      canvas: document.getElementById('canvas'),
+      arguments: [
+        '-root', '/root/base',
+        '-zip', 'boxedwine.zip',
+        '-w', workDirLinux,
+        '/bin/wine', winExePath
+      ],
+      preRun: [
+        function () {
+          FS.mkdirTree('/home/username/.wine/drive_c/app');
+
+          for (const f of appFiles) {
+            const fullLinuxPath = `/home/username/.wine/drive_c/app/${f.relPath}`;
+            const dirPath = fullLinuxPath.substring(0, fullLinuxPath.lastIndexOf('/'));
+            // Создаём все нужные подпапки (data, textures и т.д.) перед записью файла
+            FS.mkdirTree(dirPath);
+            FS.writeFile(fullLinuxPath, f.bytes);
+          }
+        }
+      ],
+      print: (t) => console.log('[Wine32]', t),
+      printErr: (t) => console.warn('[Wine32]', t)
+    };
+
+    const s = document.createElement('script');
+    s.src = 'boxedwine.js';
+    document.body.appendChild(s);
+  });
+</script>
+
+</body>
+</html>
