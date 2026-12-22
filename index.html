@@ -42,15 +42,16 @@
     .btn-folder:hover { background: #2f4163; }
     .btn-primary { background: #3b6ef6; border-color: #3b6ef6; font-weight: 600; }
     .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
-    select {
+    select, input[type="text"] {
       background: #252a38;
       color: #fff;
       border: 1px solid #3a4156;
       padding: 8px 12px;
       border-radius: 8px;
       font-size: 14px;
-      max-width: 260px;
     }
+    select { max-width: 240px; }
+    input[type="text"] { width: 180px; }
     #status { margin-left: auto; font-size: 13px; color: #9aa3b8; }
     .stage {
       flex: 1;
@@ -74,13 +75,11 @@
 <div class="topbar">
   <span class="logo">ExeCompiler</span>
 
-  <!-- Кнопка 1: выбрать папку целиком (с .exe, .dll, подпапками и .png) -->
   <label class="btn btn-folder">
     📁 Выбрать папку
     <input type="file" id="folderPicker" webkitdirectory directory multiple hidden>
   </label>
 
-  <!-- Кнопка 2: выбрать отдельные файлы -->
   <label class="btn">
     + Файлы
     <input type="file" id="filePicker" multiple hidden>
@@ -90,7 +89,10 @@
     <option value="">Выбери главный .exe</option>
   </select>
 
+  <input type="text" id="exeArgs" placeholder="Аргументы (напр. -ide)">
+
   <button id="startBtn" class="btn btn-primary" disabled>Запустить</button>
+  <button onclick="location.reload()" class="btn">🔄 Сброс</button>
   <span id="status">Жду папку или файлы...</span>
 </div>
 
@@ -105,7 +107,6 @@
   const startBtn = document.getElementById('startBtn');
   const statusEl = document.getElementById('status');
 
-  // Список объектов: { relPath: 'assets/sprite.png', bytes: Uint8Array }
   let appFiles = [];
 
   async function handleSelection(fileList, isFolder) {
@@ -120,8 +121,6 @@
       const buf = await file.arrayBuffer();
       let relPath = file.name;
 
-      // Если выбрана папка, убираем имя самой корневой папки, сохраняя все подпапки
-      // Например: "MyGame/data/pic.png" -> "data/pic.png"
       if (isFolder && file.webkitRelativePath) {
         const parts = file.webkitRelativePath.split('/');
         relPath = parts.length > 1 ? parts.slice(1).join('/') : file.name;
@@ -151,41 +150,42 @@
   filePicker.addEventListener('change', (e) => handleSelection(e.target.files, false));
 
   startBtn.addEventListener('click', () => {
-    const mainExeRel = exeList.value; // Например: "game.exe" или "bin/game.exe"
+    const mainExeRel = exeList.value;
     if (!mainExeRel) return;
 
     startBtn.disabled = true;
     statusEl.textContent = `Запускаю ${mainExeRel}...`;
 
-    // Определяем рабочую папку в Linux и Windows-путь для Wine
     const slashIndex = mainExeRel.lastIndexOf('/');
     const subDir = slashIndex !== -1 ? '/' + mainExeRel.substring(0, slashIndex) : '';
     const workDirLinux = `/home/username/.wine/drive_c/app${subDir}`;
     const winExePath = 'C:\\app\\' + mainExeRel.replace(/\//g, '\\');
+
+    const rawArgs = document.getElementById('exeArgs').value.trim();
+    const extraArgs = rawArgs ? rawArgs.split(/\s+/) : [];
 
     window.Module = {
       canvas: document.getElementById('canvas'),
       arguments: [
         '-root', '/root/base',
         '-zip', 'boxedwine.zip',
+        '-env', 'WINEDEBUG=err+all',
         '-w', workDirLinux,
-        '/bin/wine', winExePath
+        '/bin/wine', winExePath, ...extraArgs
       ],
       preRun: [
         function () {
           FS.mkdirTree('/home/username/.wine/drive_c/app');
-
           for (const f of appFiles) {
             const fullLinuxPath = `/home/username/.wine/drive_c/app/${f.relPath}`;
             const dirPath = fullLinuxPath.substring(0, fullLinuxPath.lastIndexOf('/'));
-            // Создаём все нужные подпапки (data, textures и т.д.) перед записью файла
             FS.mkdirTree(dirPath);
             FS.writeFile(fullLinuxPath, f.bytes);
           }
         }
       ],
       print: (t) => console.log('[Wine32]', t),
-      printErr: (t) => console.warn('[Wine32]', t)
+      printErr: (t) => console.warn('[Wine32 ERR]', t)
     };
 
     const s = document.createElement('script');
