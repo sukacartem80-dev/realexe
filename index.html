@@ -92,6 +92,7 @@
   <input type="text" id="exeArgs" placeholder="Аргументы (напр. -ide)">
 
   <button id="startBtn" class="btn btn-primary" disabled>Запустить</button>
+  <button id="explorerBtn" class="btn">🖥 Проводник</button>
   <button onclick="location.reload()" class="btn">🔄 Сброс</button>
   <span id="status">Жду папку или файлы...</span>
 </div>
@@ -105,6 +106,7 @@
   const filePicker = document.getElementById('filePicker');
   const exeList = document.getElementById('exeList');
   const startBtn = document.getElementById('startBtn');
+  const explorerBtn = document.getElementById('explorerBtn');
   const statusEl = document.getElementById('status');
 
   let appFiles = [];
@@ -149,20 +151,10 @@
   folderPicker.addEventListener('change', (e) => handleSelection(e.target.files, true));
   filePicker.addEventListener('change', (e) => handleSelection(e.target.files, false));
 
-  startBtn.addEventListener('click', () => {
-    const mainExeRel = exeList.value;
-    if (!mainExeRel) return;
-
+  function launchWine(workDirLinux, winTarget, extraArgs = []) {
     startBtn.disabled = true;
-    statusEl.textContent = `Запускаю ${mainExeRel}...`;
-
-    const slashIndex = mainExeRel.lastIndexOf('/');
-    const subDir = slashIndex !== -1 ? '/' + mainExeRel.substring(0, slashIndex) : '';
-    const workDirLinux = `/home/username/.wine/drive_c/app${subDir}`;
-    const winExePath = 'C:\\app\\' + mainExeRel.replace(/\//g, '\\');
-
-    const rawArgs = document.getElementById('exeArgs').value.trim();
-    const cmdLine = `WINEDEBUG=err+all /bin/wine "${winExePath}" ${rawArgs} > /home/username/.wine/drive_c/app/wine_log.txt 2>&1`;
+    explorerBtn.disabled = true;
+    statusEl.textContent = `Запускаю ${winTarget}...`;
 
     window.Module = {
       canvas: document.getElementById('canvas'),
@@ -170,27 +162,19 @@
         '-root', '/root/base',
         '-zip', 'boxedwine.zip',
         '-w', workDirLinux,
-        '/bin/sh', '-c', cmdLine
+        '/bin/wine', winTarget, ...extraArgs
       ],
       preRun: [
         function () {
-          FS.mkdirTree('/home/username/.wine/drive_c/app');
-          for (const f of appFiles) {
-            const fullLinuxPath = `/home/username/.wine/drive_c/app/${f.relPath}`;
-            const dirPath = fullLinuxPath.substring(0, fullLinuxPath.lastIndexOf('/'));
-            FS.mkdirTree(dirPath);
-            FS.writeFile(fullLinuxPath, f.bytes);
-          }
-        }
-      ],
-      postRun: [
-        function () {
-          try {
-            const logText = FS.readFile('/home/username/.wine/drive_c/app/wine_log.txt', { encoding: 'utf8' });
-            console.log('=== ЛОГ ОШИБОК WINE ===\n' + (logText || '(лог пустой)'));
-            statusEl.textContent = 'Завершено. Проверь лог в консоли!';
-          } catch (err) {
-            console.warn('Не удалось прочитать wine_log.txt:', err);
+          const targets = ['/root/.wine/drive_c/app', '/home/username/.wine/drive_c/app'];
+          for (const base of targets) {
+            FS.mkdirTree(base);
+            for (const f of appFiles) {
+              const fullLinuxPath = `${base}/${f.relPath}`;
+              const dirPath = fullLinuxPath.substring(0, fullLinuxPath.lastIndexOf('/'));
+              FS.mkdirTree(dirPath);
+              FS.writeFile(fullLinuxPath, f.bytes);
+            }
           }
         }
       ],
@@ -201,6 +185,25 @@
     const s = document.createElement('script');
     s.src = 'boxedwine.js';
     document.body.appendChild(s);
+  }
+
+  startBtn.addEventListener('click', () => {
+    const mainExeRel = exeList.value;
+    if (!mainExeRel) return;
+
+    const slashIndex = mainExeRel.lastIndexOf('/');
+    const subDir = slashIndex !== -1 ? '/' + mainExeRel.substring(0, slashIndex) : '';
+    const workDirLinux = `/root/.wine/drive_c/app${subDir}`;
+    const winExePath = 'C:\\app\\' + mainExeRel.replace(/\//g, '\\');
+
+    const rawArgs = document.getElementById('exeArgs').value.trim();
+    const extraArgs = rawArgs ? rawArgs.split(/\s+/) : [];
+
+    launchWine(workDirLinux, winExePath, extraArgs);
+  });
+
+  explorerBtn.addEventListener('click', () => {
+    launchWine('/root/.wine/drive_c/app', 'winefile.exe');
   });
 </script>
 
