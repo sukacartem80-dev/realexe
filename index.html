@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <title>ExeCompiler</title>
+  <!-- Подключаем JSZip для распаковки системы в память -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.2/jszip.min.js"></script>
+
   <style>
     * { box-sizing: border-box; }
     body {
@@ -35,10 +38,7 @@
       user-select: none;
     }
     .btn:hover { background: #31384a; }
-    .btn-folder {
-      background: #25334d;
-      border-color: #3d5a8c;
-    }
+    .btn-folder { background: #25334d; border-color: #3d5a8c; }
     .btn-folder:hover { background: #2f4163; }
     .btn-primary { background: #3b6ef6; border-color: #3b6ef6; font-weight: 600; }
     .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -138,53 +138,81 @@
       }
     }
 
-    const folderCount = new Set(
-      appFiles
-        .filter(f => f.relPath.includes('/'))
-        .map(f => f.relPath.substring(0, f.relPath.lastIndexOf('/')))
-    ).size;
-
-    statusEl.textContent = `Готово: ${appFiles.length} файл(ов), подпапок: ${folderCount}`;
+    statusEl.textContent = `Файлов готово: ${appFiles.length}`;
     startBtn.disabled = exeList.options.length === 0;
   }
 
   folderPicker.addEventListener('change', (e) => handleSelection(e.target.files, true));
   filePicker.addEventListener('change', (e) => handleSelection(e.target.files, false));
 
-  function launchWine(workDirLinux, winTarget, extraArgs = []) {
+  async function launchWine(subDir, winTarget, extraArgs = []) {
     startBtn.disabled = true;
     explorerBtn.disabled = true;
-    statusEl.textContent = `Запускаю ${winTarget}...`;
 
-    window.Module = {
-      canvas: document.getElementById('canvas'),
-      arguments: [
-        '-root', '/root/base',
-        '-zip', 'boxedwine.zip',
-        '-w', workDirLinux,
-        '/bin/wine', winTarget, ...extraArgs
-      ],
-      preRun: [
-        function () {
-          const targets = ['/root/.wine/drive_c/app', '/home/username/.wine/drive_c/app'];
-          for (const base of targets) {
-            FS.mkdirTree(base);
+    try {
+      statusEl.textContent = 'Скачиваю и распаковываю систему Wine (boxedwine.zip)...';
+      const resp = await fetch('boxedwine.zip');
+      if (!resp.ok) throw new Error('Не найден boxedwine.zip');
+      const zipBuf = await resp.arrayBuffer();
+      const zip = await JSZip.loadAsync(zipBuf);
+
+      const extractedSystem = [];
+      const entries = Object.keys(zip.files);
+      for (const filename of entries) {
+        const fileObj = zip.files[filename];
+        if (!fileObj.dir) {
+          const data = await fileObj.async('uint8array');
+          extractedSystem.push({ path: filename, data });
+        }
+      }
+
+      statusEl.textContent = `Запускаю ${winTarget}...`;
+
+      // Внутри /root/base лежит корневая файловая система Linux
+      const workDirInsideGuest = `/home/username/.wine/drive_c/app${subDir}`;
+
+      window.Module = {
+        canvas: document.getElementById('canvas'),
+        arguments: [
+          '-root', '/root/base',
+          '-w', workDirInsideGuest,
+          '/bin/wine', winTarget, ...extraArgs
+        ],
+        preRun: [
+          function () {
+            FS.mkdirTree('/root/base');
+            // 1. Распаковываем всю систему Wine в /root/base
+            for (const sysFile of extractedSystem) {
+              const cleanPath = sysFile.path.replace(/^\/+/, '');
+              const fullPath = `/root/base/${cleanPath}`;
+              const dir = fullPath.substring(0, fullPath.lastIndexOf('/'));
+              FS.mkdirTree(dir);
+              FS.writeFile(fullPath, sysFile.data);
+            }
+
+            // 2. Записываем программу пользователя в /root/base/home/username/.wine/drive_c/app
+            const appBase = '/root/base/home/username/.wine/drive_c/app';
+            FS.mkdirTree(appBase);
             for (const f of appFiles) {
-              const fullLinuxPath = `${base}/${f.relPath}`;
+              const fullLinuxPath = `${appBase}/${f.relPath}`;
               const dirPath = fullLinuxPath.substring(0, fullLinuxPath.lastIndexOf('/'));
               FS.mkdirTree(dirPath);
               FS.writeFile(fullLinuxPath, f.bytes);
             }
           }
-        }
-      ],
-      print: (t) => console.log('[Wine32]', t),
-      printErr: (t) => console.warn('[Wine32 ERR]', t)
-    };
+        ],
+        print: (t) => console.log('[Wine32]', t),
+        printErr: (t) => console.warn('[Wine32 ERR]', t)
+      };
 
-    const s = document.createElement('script');
-    s.src = 'boxedwine.js';
-    document.body.appendChild(s);
+      const s = document.createElement('script');
+      s.src = 'boxedwine.js';
+      document.body.appendChild(s);
+
+    } catch (err) {
+      statusEl.textContent = 'Ошибка: ' + err.message;
+      console.error(err);
+    }
   }
 
   startBtn.addEventListener('click', () => {
@@ -193,17 +221,16 @@
 
     const slashIndex = mainExeRel.lastIndexOf('/');
     const subDir = slashIndex !== -1 ? '/' + mainExeRel.substring(0, slashIndex) : '';
-    const workDirLinux = `/root/.wine/drive_c/app${subDir}`;
     const winExePath = 'C:\\app\\' + mainExeRel.replace(/\//g, '\\');
 
     const rawArgs = document.getElementById('exeArgs').value.trim();
     const extraArgs = rawArgs ? rawArgs.split(/\s+/) : [];
 
-    launchWine(workDirLinux, winExePath, extraArgs);
+    launchWine(subDir, winExePath, extraArgs);
   });
 
   explorerBtn.addEventListener('click', () => {
-    launchWine('/root/.wine/drive_c/app', 'winefile.exe');
+    launchWine('', 'winefile.exe');
   });
 </script>
 
