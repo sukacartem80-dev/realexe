@@ -162,16 +162,15 @@
     const winExePath = 'C:\\app\\' + mainExeRel.replace(/\//g, '\\');
 
     const rawArgs = document.getElementById('exeArgs').value.trim();
-    const extraArgs = rawArgs ? rawArgs.split(/\s+/) : [];
+    const cmdLine = `WINEDEBUG=err+all /bin/wine "${winExePath}" ${rawArgs} > /home/username/.wine/drive_c/app/wine_log.txt 2>&1`;
 
     window.Module = {
       canvas: document.getElementById('canvas'),
       arguments: [
         '-root', '/root/base',
         '-zip', 'boxedwine.zip',
-        '-env', 'WINEDEBUG=err+all',
         '-w', workDirLinux,
-        '/bin/wine', winExePath, ...extraArgs
+        '/bin/sh', '-c', cmdLine
       ],
       preRun: [
         function () {
@@ -181,6 +180,17 @@
             const dirPath = fullLinuxPath.substring(0, fullLinuxPath.lastIndexOf('/'));
             FS.mkdirTree(dirPath);
             FS.writeFile(fullLinuxPath, f.bytes);
+          }
+        }
+      ],
+      postRun: [
+        function () {
+          try {
+            const logText = FS.readFile('/home/username/.wine/drive_c/app/wine_log.txt', { encoding: 'utf8' });
+            console.log('=== ЛОГ ОШИБОК WINE ===\n' + (logText || '(лог пустой)'));
+            statusEl.textContent = 'Завершено. Проверь лог в консоли!';
+          } catch (err) {
+            console.warn('Не удалось прочитать wine_log.txt:', err);
           }
         }
       ],
